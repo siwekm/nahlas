@@ -2,6 +2,8 @@
 
 Reads PDF books aloud in Czech and English on an iPad or computer, with no internet after setup.
 
+Open it: https://siwekm.github.io/nahlas/
+
 ## What it does
 
 - Finds chapters from the PDF's bookmarks or headings. You can rename, add, move, join and skip them.
@@ -12,7 +14,7 @@ Reads PDF books aloud in Czech and English on an iPad or computer, with no inter
 
 ## Put it online
 
-`npm install`, then `npm run build`. Upload the `dist` folder to any static host with HTTPS. HTTPS is required: without it an iPad cannot store the app offline.
+`npm install`, then `npm run build`. Upload the `dist` folder to any static host with HTTPS. HTTPS is required: without it an iPad cannot store the app offline. The live copy is the `gh-pages` branch, which holds the contents of `dist`.
 
 ## Install on an iPad
 
