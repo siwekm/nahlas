@@ -50,6 +50,15 @@ export async function usage() {
 
 export async function removeVoice() { await (await db).clear('voice'); }
 
+/** Characters this device sent to Google in a month ('2026-12'). */
+export async function spent(month) { return (await (await db).get('kv', 'google:' + month)) ?? 0; }
+export async function spend(month, n, limit) {
+  const tx = (await db).transaction('kv', 'readwrite'), now = (await tx.store.get('google:' + month)) ?? 0;
+  if (n < 0 || now + n <= limit) await tx.store.put(Math.max(0, now + n), 'google:' + month);
+  await tx.done;
+  if (n > 0 && now + n > limit) throw new Error('cloud-limit');
+}
+
 /** Sparse array: sentence -> seconds, for everything already prepared. */
 export async function durations(book, voice) {
   const tx = (await db).transaction('dur');

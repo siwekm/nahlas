@@ -1,11 +1,12 @@
 import '@fontsource-variable/literata/wght.css';
 import '@fontsource-variable/hanken-grotesk/wght.css';
 import './style.css';
-import dbp, { durations, removeAudio, removeBook, audioRun, usage } from './db.js';
+import dbp, { durations, removeAudio, removeBook, audioRun, usage, spent } from './db.js';
 import { t, uiLang, setUiLang } from './i18n.js';
 import { Player } from './player.js';
 import { Preparer } from './prepare.js';
 import { readPdf } from './extract.js';
+import { isGoogle, checkKey, cost, month, length, WOMEN, MEN, LIMIT, LIMITS } from './google.js';
 import { pack, unpack, isPack, save } from './transfer.js';
 
 const app = document.getElementById('app');
@@ -46,6 +47,9 @@ const clock = (s) => { s = Math.max(0, Math.round(s)); const m = Math.floor(s / 
 const span = (s) => { const m = Math.max(1, Math.round(s / 60)); return m >= 60 ? t('h', { h: Math.floor(m / 60), m: m % 60 }) : t('minutes', { n: m }); };
 const chTitle = (c) => c.title || (c.pages ? t('pagesFT', { a: c.pages[0], b: c.pages[1] }) : t('start'));
 const size = (b) => { const [n, u] = b >= 1e9 ? [(b / 1e9).toFixed(1), 'GB'] : b >= 1e6 ? [Math.round(b / 1e6), 'MB'] : [b ? Math.max(1, Math.round(b / 1e3)) : 0, uiLang() === 'cs' ? 'kB' : 'KB']; return `${String(n).replace('.', uiLang() === 'cs' ? ',' : '.')} ${u}`; };
+const count = (n) => Math.round(n).toLocaleString(uiLang() === 'cs' ? 'cs-CZ' : 'en-US');
+const cloudText = (e) => { const k = /^cloud-(limit|key|off|billing|blocked|net|busy)/.exec(e?.message ?? e)?.[0]; return t(k ?? 'cloud-other'); };
+const monthLimit = () => Number(localStorage.glimit ?? LIMIT);
 const fileName = (s) => s.replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 80) || 'book';
 
 let toastTimer;
@@ -116,13 +120,18 @@ async function forget(id) {
   if (covers.has(id)) { URL.revokeObjectURL(covers.get(id)); covers.delete(id); }
 }
 async function openSettings() {
-  const books = await (await dbp).getAll('books'), use = await usage();
+  const books = await (await dbp).getAll('books'), use = await usage(), used = await spent(month());
   const of = (b) => (use.books[b.id]?.pdf ?? 0) + (use.books[b.id]?.audio ?? 0);
   books.sort((a, b) => of(b) - of(a));
   const lang = h('select', { id: 'applang', onchange: () => { setUiLang(lang.value); d.close(); showLibrary(); } }, [['cs', 'Čeština'], ['en', 'English']].map(([v, n]) => h('option', { value: v, selected: v === uiLang() }, n)));
   const voice = use.voice > 1e6
     ? h('button', { class: 'btn quiet danger small', 'aria-label': t('deleteVoice'), onclick: async () => { d.close(); if (await ask(t('deleteVoiceAsk', { n: size(use.voice) }), t('deleteVoice'), true)) await prep.deleteVoice(); openSettings(); } }, t('del'))
-    : h('button', { class: 'btn quiet small', onclick: async () => { d.close(); await needVoice(); if (!S) openSettings(); } }, t('download'));
+    : h('button', { class: 'btn quiet small', onclick: async () => { d.close(); await needLocal(); if (!S) openSettings(); } }, t('download'));
+  const limit = h('select', { id: 'glimit', onchange: () => { localStorage.glimit = limit.value; } }, LIMITS.map((n) => h('option', { value: n, selected: n === monthLimit() }, cost(n) ? t('gLimitPaid', { n: count(n), c: Math.round(cost(n)) }) : t('gLimitFree', { n: count(n) }))));
+  const google = localStorage.gkey
+    ? [h('p', {}, t('gUsed', { n: count(used) })), h('label', { for: 'glimit' }, t('gLimit')), limit, h('p', { class: 'hint' }, t('gLimitNote')),
+      h('div', {}, h('button', { class: 'btn quiet danger small', onclick: async () => { d.close(); if (await ask(t('gRemoveAsk'), t('gRemove'), true)) { delete localStorage.gkey; if (isGoogle(localStorage.voice)) delete localStorage.voice; } openSettings(); } }, t('gRemove')))]
+    : [h('p', { class: 'hint' }, t('gNote')), h('div', {}, h('button', { class: 'btn quiet small', onclick: async () => { d.close(); await needKey(); openSettings(); } }, t('gAdd')))];
   const d = dialog(h('div', { class: 'row head' }, h('h2', {}, t('settings')), iconBtn('x', t('close'), () => d.close())),
     h('h3', {}, t('storage')),
     h('ul', { class: 'sizes' },
@@ -130,6 +139,7 @@ async function openSettings() {
       books.map((b) => h('li', {}, h('span', {}, b.title, h('small', {}, t('bookSize', { p: size(use.books[b.id]?.pdf ?? 0), a: size(use.books[b.id]?.audio ?? 0) }))), iconBtn('more', t('more', { t: b.title }), () => { d.close(); bookMenu(b); }))),
       h('li', { class: 'sum' }, h('span', {}, t('total')), h('b', {}, size(use.voice + books.reduce((n, b) => n + of(b), 0))))),
     h('p', { class: 'hint' }, t('storageNote')),
+    h('h3', {}, t('gTitle')), google,
     h('label', { for: 'applang' }, h('h3', {}, t('appLang'))), lang,
     h('p', { class: 'hint' }, t('credits')));
 }
@@ -153,7 +163,7 @@ async function addBook(file) {
     const fromName = file.name.replace(/\.pdf$/i, '').replace(/[_]+/g, ' ').trim();
     const db = await dbp;
     const id = crypto.randomUUID();
-    const book = { id, title: meta && meta.length > 2 && !/untitled|\.(docx?|indd|pdf|qxd)$|^microsoft word/i.test(meta) ? meta : fromName, lang: made.lang, voice: localStorage.voice ?? 'F1', chapters: made.chapters, found: made.chapters, count: made.segs.length, pages: pdf.numPages, added: Date.now(), pos: { i: 0, off: 0 }, cover: await lib.cover(pdf).catch(() => null) };
+    const book = { id, title: meta && meta.length > 2 && !/untitled|\.(docx?|indd|pdf|qxd)$|^microsoft word/i.test(meta) ? meta : fromName, lang: made.lang, voice: isGoogle(localStorage.voice) && !localStorage.gkey ? 'F1' : localStorage.voice ?? 'F1', chapters: made.chapters, found: made.chapters, count: made.segs.length, pages: pdf.numPages, added: Date.now(), pos: { i: 0, off: 0 }, cover: await lib.cover(pdf).catch(() => null) };
     await db.put('pdf', blob, id);
     await db.put('text', made.segs, id);
     await db.put('books', book);
@@ -373,8 +383,32 @@ async function press() {
   prep.kick();
   showPlace();
 }
-/** True once the voice is on the device; otherwise offers to download it. */
-async function needVoice() {
+/** True once the book's voice can be used; otherwise offers what is missing. */
+const needVoice = () => (isGoogle(S?.book.voice) ? needKey() : needLocal());
+async function needKey(redo, why) {
+  if (localStorage.gkey && !redo) return true;
+  return new Promise((done) => {
+    const link = (url, text, more) => h('li', {}, h('a', { href: 'https://console.cloud.google.com/' + url, target: '_blank', rel: 'noreferrer' }, text), h('small', {}, more));
+    const msg = h('p', { role: 'status', class: why ? 'bad' : 'hint' }, why ?? t('gKeyNote'));
+    const key = h('input', { type: 'text', id: 'gkey', autocomplete: 'off', autocapitalize: 'off', spellcheck: false });
+    const go = h('button', { class: 'btn' }, t('gSave'));
+    const form = h('form', { class: 'stack', onsubmit: async (e) => {
+      e.preventDefault();
+      const k = key.value.trim();
+      if (!k) return key.focus();
+      go.disabled = true; msg.className = 'hint'; msg.textContent = t('gChecking');
+      const bad = await checkKey(k);
+      go.disabled = false;
+      if (bad) { msg.className = 'bad'; msg.textContent = cloudText(bad); return; }
+      localStorage.gkey = k;
+      done(true); d.close();
+    } }, h('label', { for: 'gkey' }, h('h3', {}, t('gKey'))), key, msg, h('div', { class: 'row' }, go, h('button', { class: 'btn quiet', type: 'button', onclick: () => d.close() }, t('cancel'))));
+    const d = dialog(h('h2', {}, t('gTitle')), h('p', {}, t('gIntro')), h('ol', { class: 'steps' },
+      link('apis/library/texttospeech.googleapis.com', t('gStep1'), t('gStep1b')), link('apis/credentials', t('gStep2'), t('gStep2b')), link('billing/budgets', t('gStep3'), t('gStep3b'))), form);
+    d.addEventListener('close', () => done(false));
+  });
+}
+async function needLocal() {
   if (await prep.hasVoice()) return true;
   return new Promise((done) => {
     const bar = h('progress', { max: 1, hidden: true }), msg = h('p', { role: 'status' }, t('getVoiceText'));
@@ -403,6 +437,7 @@ async function setVoice(v) {
   const s = S;
   player.pause();
   prep.stop();
+  if (isGoogle(v) !== isGoogle(s.book.voice)) prep.rate = 0;
   s.book.voice = v;
   if (v !== 'device') localStorage.voice = v;
   const d = await durations(s.book.id, v);
@@ -438,7 +473,7 @@ function refresh() {
   }
   R.play.classList.toggle('wait', player.waiting);
   const dl = prep.wanted.size && progress();
-  const note = player.waiting ? t(prep.rate ? 'preparing' : 'loadingVoice') : dl ? t('dlState', { p: dl.pct }) + (dl.left ? ', ' + t('dlLeft', { t: span(dl.left) }) : '') : '';
+  const note = player.waiting ? t(prep.rate || isGoogle(S.book.voice) ? 'preparing' : 'loadingVoice') : dl ? t('dlState', { p: dl.pct }) + (dl.left ? ', ' + t('dlLeft', { t: span(dl.left) }) : '') : '';
   if (R.note.textContent !== note) R.note.textContent = note;
   holdScreen(prep.wanted.size > 0 && prep.busy);
   drawStrip(at / (total || 1));
@@ -493,7 +528,16 @@ function panel(title, ...kids) {
 async function wantAudio(ids) {
   if (S.book.voice === 'device') return toast(t('deviceNote'));
   if (!(await needVoice()) || !S || S.book.voice === 'device') return;
+  if (isGoogle(S.book.voice) && !(await agree(ids))) return;
   prep.want(ids);
+}
+/** Before a longer text goes to Google: how much, and what it costs. */
+async function agree(ids) {
+  let n = 0;
+  for (const c of S.book.chapters) if (ids.includes(c.id)) for (let [i, b] = player.range(c); i < b; i++) if (!S.durs[i]) n += length(S.segs[i].t);
+  const used = await spent(month()), left = Math.max(0, monthLimit() - used), pay = cost(Math.min(n, left), used);
+  if (n < 20000 && n <= left && !pay) return true;
+  return ask([t('gAsk', { n: count(n) }), pay ? t('gAskCost', { c: pay < 1 ? '1' : Math.round(pay) }) : n <= left ? t('gAskFree') : '', n > left ? t('gAskOver', { n: count(left) }) : ''].filter(Boolean).join(' '), t('gGo'));
 }
 function openChapters() { drawChapters(false); }
 function drawChapters(edit) {
@@ -559,8 +603,11 @@ function pick(msg, i, done) {
 const NAMES = [...['F1', 'F2', 'F3', 'F4', 'F5'].map((v, i) => [v, 'woman', i + 1]), ...['M1', 'M2', 'M3', 'M4', 'M5'].map((v, i) => [v, 'man', i + 1]), ['device', 'device']];
 function openOptions() {
   const { book } = S;
-  const note = h('p', { class: 'hint' }, t(book.voice === 'device' ? 'deviceNote' : 'voiceNote'));
-  const voice = h('select', { id: 'voice', onchange: async () => { await setVoice(voice.value); openOptions(); } }, NAMES.map(([v, k, n]) => h('option', { value: v, selected: v === book.voice }, t(k, { n }))));
+  const note = h('p', { class: 'hint' }, isGoogle(book.voice) ? `${t('gNote')} ${t('voiceNote')}` : t(book.voice === 'device' ? 'deviceNote' : 'voiceNote'));
+  const voice = h('select', { id: 'voice', onchange: async () => { await setVoice(voice.value); openOptions(); } }, 
+    h('optgroup', { label: t('freeVoices') }, NAMES.map(([v, k, n]) => h('option', { value: v, selected: v === book.voice }, t(k, { n })))),
+    (localStorage.gkey || isGoogle(book.voice)) && [['gWomen', WOMEN], ['gMen', MEN]].map(([l, list]) => h('optgroup', { label: t(l) }, list.map((n) => h('option', { value: 'g:' + n, selected: 'g:' + n === book.voice }, n)))));
+  const add = !localStorage.gkey && h('button', { class: 'btn quiet', onclick: async () => { if (!(await needKey()) || !S) return; if (!isGoogle(S.book.voice)) await setVoice('g:Kore'); openOptions(); } }, t('gAdd'));
   const lang = h('select', { id: 'lang', onchange: async () => {
     if (S.durs.some(Boolean) && !(await ask(t('voiceNote'), lang.selectedOptions[0].textContent))) { lang.value = book.lang; return; }
     await setLang(lang.value);
@@ -571,18 +618,20 @@ function openOptions() {
     if (!(await needVoice()) || !S || book.voice === 'device') return;
     sample.disabled = true;
     try {
-      const text = book.lang === 'cs' ? 'Dobrý den. Takhle bude znít vaše kniha, když vám ji budu číst nahlas.' : 'Hello. This is how your book will sound when I read it aloud to you.';
-      const { bytes } = await prep.call('say', { text, lang: book.lang, voice: book.voice, gap: 0.2 });
+      let text = ''; // the book itself, from the current place
+      for (let i = player.i; i < S.segs.length && text.length < 120; i++) if (!S.segs[i].h) text += S.segs[i].t + ' ';
+      text = text.trim() || S.segs[player.i].t;
+      const { bytes } = await prep.say(text, book.lang, book.voice, 0.2);
       a.src = URL.createObjectURL(new Blob([bytes], { type: 'audio/mpeg' }));
       await a.play();
-    } catch (e) { console.error(e); toast(t(/too-big/.test(e.message) ? 'tooBig' : 'engineFail')); }
+    } catch (e) { console.error(e); toast(/^cloud/.test(e.message) ? cloudText(e) : t(/too-big/.test(e.message) ? 'tooBig' : 'engineFail')); }
     sample.disabled = false;
   } }, icon('play'), t('sample'));
   const ch = player.chapterAt(player.i);
   panel(t('options'), h('div', { class: 'list form' },
     h('label', { for: 'title' }, t('bookTitle')), h('input', { id: 'title', type: 'text', value: book.title, onchange: (e) => { book.title = e.target.value.trim() || book.title; R.title.textContent = document.title = book.title; saveBook(); } }),
     h('label', { for: 'lang' }, t('language')), lang,
-    h('label', { for: 'voice' }, t('voice')), voice, book.voice !== 'device' && sample, note,
+    h('label', { for: 'voice' }, t('voice')), voice, h('div', { class: 'row' }, book.voice !== 'device' && sample, add), note,
     h('span', { class: 'lab' }, t('textSize')), h('div', { class: 'row' }, h('button', { class: 'btn quiet', 'aria-label': t('smaller'), onclick: () => { setView('text'); setTextSize(-1); } }, 'A−'), h('button', { class: 'btn quiet', 'aria-label': t('larger'), onclick: () => { setView('text'); setTextSize(1); } }, 'A+')),
     h('hr'),
     h('h3', {}, t('export')), h('p', { class: 'hint' }, t('exportNote')),
@@ -632,8 +681,15 @@ prep.addEventListener('change', () => { refresh(); panelSoon(); });
 prep.addEventListener('failed', async (e) => {
   // Looking ahead without the voice is no reason to interrupt audio that is ready.
   if (e.detail.message === 'voice-missing' && player.playing && !player.waiting) return;
+  const cloud = /^cloud/.test(e.detail.message);
+  if (cloud && player.playing && !player.waiting) { if (e.detail.download) toast(cloudText(e.detail)); return; }
   console.error(e.detail);
   player.pause();
+  if (cloud) {
+    if (!/key/.test(e.detail.message)) return toast(cloudText(e.detail));
+    if (S && await needKey(true, cloudText(e.detail)) && S) press();
+    return;
+  }
   if (e.detail.message === 'voice-missing') { if (S && await needVoice() && S) press(); return; }
   toast(t(/quota/i.test(e.detail.name + e.detail.message) ? 'full' : /too-big/.test(e.detail.message) ? 'tooBig' : 'engineFail'));
 });

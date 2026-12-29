@@ -10,7 +10,8 @@ Open it: https://siwekm.github.io/nahlas/
 - Shows the real page or a plain-text view, and marks the sentence being read. Tap any sentence to jump there.
 - Play, pause, 15 seconds back and forward, previous and next chapter, speed, sleep timer.
 - Downloads a chapter or a whole book for offline listening. Saves chapters as MP3.
-- Everything runs on the device. Books are never uploaded.
+- Free voices run on the device, and books are never uploaded.
+- Optional Google voices sound more natural. They use your own Google key, and Google receives the text being prepared.
 
 ## Put it online
 
@@ -30,6 +31,12 @@ To let a computer do the slow part: prepare the book there, choose Options, Save
 
 Tap the sliders icon in the library to see what the voice and each book take, and to delete the voice. The ⋯ button next to a book removes the book or only its audio. The device's own Settings may not count this data.
 
+## Google voices
+
+Optional. In a book choose Options, Add Google voices, and follow the steps to make a key in Google Cloud. Google requires a payment card. Its Chirp 3 HD voices are free for the first 1 million characters a month (about two books), then $30 per million (prices from December 2026).
+
+Nahlas stops at a monthly limit, by default 950,000 characters. It counts only what this device sent, so lower the limit if you use the key on several devices, and set a budget alert in Google Cloud. The key is kept on the device, is sent only to Google and is never part of a .nahlas file. Restrict it to Cloud Text-to-Speech API.
+
 ## Limits
 
 - Scanned PDFs contain pictures, not text. Run OCR on them first.
@@ -43,7 +50,9 @@ Tap the sliders icon in the library to see what the voice and each book take, an
 | --- | --- |
 | `src/extract.js` | PDF text to sentences and chapters |
 | `src/czech.js` | Czech numbers, dates and abbreviations as words |
-| `src/engine.js`, `src/voice.worker.js` | Voice model and MP3 encoding |
+| `src/engine.js`, `src/voice.worker.js` | Voice model on the device |
+| `src/google.js` | Google voices, prices and retries |
+| `src/sound.js` | Trimming, pauses, MP3 with exact length |
 | `src/weights.js`, `public/voice` | Loading the voice with little memory; `tools/make-voice-graphs.py` makes these files |
 | `src/prepare.js` | What to synthesize next |
 | `src/player.js` | Playback and sync |

@@ -1,10 +1,11 @@
-// Downloads the voice once, then turns sentences into MP3 without any network.
+// Turns sentences into MP3: with the voice stored on the device, or with Google's when asked to.
 import * as ort from 'onnxruntime-web/webgpu';
-import { Mp3Encoder } from '@breezystack/lamejs';
-import db from './db.js';
+import db, { spend } from './db.js';
 import { Engine } from './engine.js';
 import { czechSpoken } from './czech.js';
 import { halfWeights } from './weights.js';
+import { pace, mp3 } from './sound.js';
+import { speak, month } from './google.js';
 
 const BASE = 'https://huggingface.co/Supertone/supertonic-3/resolve/3cadd1ee6394adea1bd021217a0e650ede09a323/';
 const VOICES = ['F1', 'F2', 'F3', 'F4', 'F5', 'M1', 'M2', 'M3', 'M4', 'M5'];
@@ -131,37 +132,6 @@ function load(root) {
   })().catch((e) => { loading = null; throw e; }));
 }
 
-/** Cut the model's uneven silence and add a pause of our own choosing. */
-function pace(wav, sr, gap) {
-  let peak = 0;
-  for (const v of wav) peak = Math.max(peak, Math.abs(v));
-  const th = Math.max(0.004, peak * 0.012);
-  let a = 0, b = wav.length;
-  while (a < b && Math.abs(wav[a]) < th) a++;
-  while (b > a && Math.abs(wav[b - 1]) < th) b--;
-  a = Math.max(0, a - 0.05 * sr | 0);
-  b = Math.min(wav.length, b + 0.08 * sr | 0);
-  const n = Math.ceil((b - a + gap * sr) / 1152) * 1152;
-  const pcm = new Int16Array(n);
-  const gain = peak > 0.98 ? 0.98 / peak : 1;
-  for (let i = a; i < b; i++) pcm[i - a] = wav[i] * gain * 32767;
-  return pcm;
-}
-
-function mp3(pcm, sr) {
-  const enc = new Mp3Encoder(1, sr, 64);
-  const parts = [];
-  for (let i = 0; i < pcm.length; i += 1152) parts.push(enc.encodeBuffer(pcm.subarray(i, i + 1152)));
-  parts.push(enc.flush());
-  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-  let at = 0;
-  for (const p of parts) { out.set(p, at); at += p.length; }
-  // Exact length comes from counting frames; the player relies on it for sync.
-  let frames = 0;
-  for (let i = 0; i + 4 <= out.length; frames++) i += Math.floor((144 * 64000) / sr) + ((out[i + 2] >> 1) & 1);
-  return { bytes: out, d: (frames * 1152) / sr };
-}
-
 const run = {
   download,
   load: ({ root }) => load(root),
@@ -173,9 +143,16 @@ const run = {
   },
 };
 
+async function google({ text, lang, voice, gap, key, limit }) {
+  const { wav, sr } = await speak(lang === 'cs' ? czechSpoken(text) : text, { key, voice, lang, spend: (n) => spend(month(), n, limit) });
+  return mp3(pace(wav, sr, gap), sr);
+}
+
 let chain = Promise.resolve();
 self.onmessage = ({ data }) => {
-  chain = chain.then(async () => {
-    try { postMessage({ id: data.id, ok: await run[data.cmd](data) }); } catch (e) { postMessage({ id: data.id, error: String(e?.message ?? e) }); }
-  });
+  const reply = async (work) => {
+    try { postMessage({ id: data.id, ok: await work(data) }); } catch (e) { postMessage({ id: data.id, error: String(e?.message ?? e) }); }
+  };
+  if (data.cmd === 'google') reply(google); // waits on the network, so several can run at once
+  else chain = chain.then(() => reply(run[data.cmd]));
 };

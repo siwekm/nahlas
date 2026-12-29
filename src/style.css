@@ -156,6 +156,10 @@ input[type=text], select { width: 100%; min-height: 44px; border: 1.5px solid va
 .form hr { width: 100%; border: 0; border-top: 1px solid var(--line); margin: 14px 0 6px; }
 dialog { border: 0; border-radius: 18px; background: var(--paper); color: var(--ink); padding: 24px; width: min(27rem, calc(100vw - 32px)); }
 dialog[open] { display: grid; gap: 16px; max-height: calc(100dvh - 32px); overflow: auto; }
+.steps { margin: 0; padding-left: 1.3em; display: grid; gap: 10px; }
+.steps a { color: inherit; font-weight: 600; text-underline-offset: 3px; }
+.steps small { display: block; color: var(--mid); font-size: .92rem; }
+.bad { color: var(--alert); }
 dialog::backdrop { background: #0b211b80; }
 .menu { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 10px; }
 .menu [aria-pressed=true] { background: var(--marker); color: #14302a; box-shadow: none; }
