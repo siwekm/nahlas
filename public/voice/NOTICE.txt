@@ -1,0 +1,3 @@
+These files are modified parts of Supertonic 3 by Supertone (https://huggingface.co/Supertone/supertonic-3).
+Changes: the weights were taken out and are read from the original download instead; the .f16 files compute in 16-bit.
+They stay under the OpenRAIL-M licence in LICENSE.txt, including its use restrictions (Attachment A).

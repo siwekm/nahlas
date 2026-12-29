@@ -57,6 +57,33 @@ progress { width: 100%; height: 8px; accent-color: var(--pine); }
 .wave i { height: 14px; border-radius: 7px; background: var(--pine); }
 .wave i:nth-child(4) { background: var(--marker); }
 
+.shelf li { position: relative; }
+.shelf .more { position: absolute; right: -10px; bottom: 6px; color: var(--mid); }
+.shelf .bt { padding-right: 34px; }
+.stack { display: grid; gap: 10px; }
+.row.head { justify-content: space-between; flex-wrap: nowrap; }
+.sizes { list-style: none; margin: 0; padding: 0; }
+.sizes li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); min-height: 56px; }
+.sizes span { min-width: 0; overflow-wrap: anywhere; }
+.sizes small { display: block; color: var(--mid); font-size: .88rem; }
+.sizes .sum { border: 0; font-weight: 650; }
+.sizes .ib { margin-right: -10px; }
+/* On a phone a cover grid leaves room for one or two books, so they become a compact list. */
+@media (max-width: 599px) {
+  .lib { padding-inline: max(18px, env(safe-area-inset-left)); padding-top: calc(16px + env(safe-area-inset-top)); }
+  .lib-top { margin-bottom: 14px; gap: 6px; }
+  .lib-top h1 { font-size: 1.9rem; }
+  .shelf { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .shelf li { display: flex; align-items: center; border-bottom: 1px solid var(--line); }
+  .book { display: grid; grid-template: 'c t' 1fr 'c b' auto / 54px minmax(0, 1fr); column-gap: 15px; row-gap: 7px; padding: 11px 0; flex: 1; min-width: 0; }
+  .cover { grid-area: c; min-height: 0; height: 74px; border-radius: 2px 5px 5px 2px; box-shadow: 0 1px 3px #0c2a2255; }
+  .cover img { height: 100%; object-fit: cover; object-position: top; }
+  .bt { grid-area: t; min-height: 0; align-self: end; padding: 0; }
+  .shelf .bt { padding: 0; }
+  .bar { grid-area: b; margin-bottom: 12px; }
+  .shelf .more { position: static; margin-right: -8px; }
+}
+
 /* reader */
 .reader { height: 100dvh; display: grid; grid-template: auto auto 1fr auto / minmax(0, 1fr) auto; position: relative; padding-top: env(safe-area-inset-top); }
 .top { grid-area: 1 / 1 / 2 / 3; display: flex; align-items: center; gap: 6px; padding: 6px max(10px, env(safe-area-inset-right)) 6px max(10px, env(safe-area-inset-left)); }
@@ -128,7 +155,7 @@ input[type=text], select { width: 100%; min-height: 44px; border: 1.5px solid va
 .form label, .lab { font-weight: 600; margin-top: 8px; }
 .form hr { width: 100%; border: 0; border-top: 1px solid var(--line); margin: 14px 0 6px; }
 dialog { border: 0; border-radius: 18px; background: var(--paper); color: var(--ink); padding: 24px; width: min(27rem, calc(100vw - 32px)); }
-dialog[open] { display: grid; gap: 16px; }
+dialog[open] { display: grid; gap: 16px; max-height: calc(100dvh - 32px); overflow: auto; }
 dialog::backdrop { background: #0b211b80; }
 .menu { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 10px; }
 .menu [aria-pressed=true] { background: var(--marker); color: #14302a; box-shadow: none; }

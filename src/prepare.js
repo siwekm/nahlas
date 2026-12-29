@@ -1,6 +1,6 @@
 // Decides which sentence to synthesize next: what is about to be played first,
 // then whatever the reader asked to keep for offline listening.
-import dbp, { saveAudio } from './db.js';
+import dbp, { saveAudio, removeVoice } from './db.js';
 
 const ROOT = new URL(import.meta.env.BASE_URL, location.href).href;
 
@@ -40,6 +40,18 @@ export class Preparer extends EventTarget {
 
   async hasVoice() { return Boolean(await (await dbp).get('voice', 'done:onnx/vector_estimator.onnx')); }
   downloadVoice() { return (this.fetching ??= this.call('download').finally(() => { this.fetching = null; })); }
+
+  /** Frees the voice's storage and memory. Audio already prepared keeps playing. */
+  async deleteVoice() {
+    this.wanted.clear();
+    this.worker?.terminate();
+    this.worker = null;
+    const open = [...this.calls.values()];
+    this.calls.clear();
+    for (const c of open) c.reject(new Error('stopped'));
+    await removeVoice();
+    this.emit('change');
+  }
 
   open(ctx) { this.ctx = ctx; this.wanted.clear(); this.emit('change'); } // ctx: { book, segs, durs, player }
   want(ids) { for (const i of ids) this.wanted.add(i); this.kick(); this.emit('change'); }
@@ -85,7 +97,7 @@ export class Preparer extends EventTarget {
       }
     } catch (e) {
       this.wanted.clear();
-      this.emit('failed', e);
+      if (e.message !== 'stopped') this.emit('failed', e);
     } finally {
       this.busy = false;
       this.emit('change');

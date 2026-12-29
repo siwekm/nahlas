@@ -26,6 +26,10 @@ Open it: https://siwekm.github.io/nahlas/
 
 To let a computer do the slow part: prepare the book there, choose Options, Save .nahlas file, send it to the iPad (iCloud Drive, or a cable), then Add a book on the iPad and pick that file.
 
+## Storage
+
+Tap the sliders icon in the library to see what the voice and each book take, and to delete the voice. The ⋯ button next to a book removes the book or only its audio. The device's own Settings may not count this data.
+
 ## Limits
 
 - Scanned PDFs contain pictures, not text. Run OCR on them first.
@@ -40,10 +44,11 @@ To let a computer do the slow part: prepare the book there, choose Options, Save
 | `src/extract.js` | PDF text to sentences and chapters |
 | `src/czech.js` | Czech numbers, dates and abbreviations as words |
 | `src/engine.js`, `src/voice.worker.js` | Voice model and MP3 encoding |
+| `src/weights.js`, `public/voice` | Loading the voice with little memory; `tools/make-voice-graphs.py` makes these files |
 | `src/prepare.js` | What to synthesize next |
 | `src/player.js` | Playback and sync |
 | `public/sw.js` | Offline copy of the app |
 
 ## Licences
 
-Voice model: [Supertonic 3](https://huggingface.co/Supertone/supertonic-3) by Supertone, OpenRAIL-M, which includes use restrictions. It is downloaded from Hugging Face by each device and is not part of this repository. Also uses pdf.js (Apache-2.0), ONNX Runtime (MIT), lamejs (LGPL-3.0), Literata and Hanken Grotesk (OFL).
+Voice model: [Supertonic 3](https://huggingface.co/Supertone/supertonic-3) by Supertone, OpenRAIL-M, which includes use restrictions. The weights are downloaded from Hugging Face by each device; `public/voice` holds modified model graphs without weights, with the licence and a notice of changes. Also uses pdf.js (Apache-2.0), ONNX Runtime (MIT), lamejs (LGPL-3.0), Literata and Hanken Grotesk (OFL).

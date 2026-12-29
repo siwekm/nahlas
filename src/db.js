@@ -37,6 +37,19 @@ export async function saveAudio(book, voice, i, mp3, d) {
   await tx.done;
 }
 
+/** Bytes on this device: { voice, books: { id: { pdf, audio } } } */
+export async function usage() {
+  const tx = (await db).transaction(['voice', 'dur', 'pdf']);
+  const v = tx.objectStore('voice'), d = tx.objectStore('dur'), p = tx.objectStore('pdf');
+  const [vk, vv, dk, dv, pk, pv] = await Promise.all([v.getAllKeys(IDBKeyRange.bound('done:', 'done:\uffff')), v.getAll(IDBKeyRange.bound('done:', 'done:\uffff')), d.getAllKeys(), d.getAll(), p.getAllKeys(), p.getAll()]);
+  const books = {};
+  pk.forEach((id, i) => { books[id] = { pdf: pv[i].size, audio: 0 }; });
+  dk.forEach(([id], i) => { if (books[id]) books[id].audio += dv[i] * 8000; }); // 64 kbit/s MP3
+  return { voice: vk.length ? vv.reduce((a, b) => a + b, 0) : 0, books };
+}
+
+export async function removeVoice() { await (await db).clear('voice'); }
+
 /** Sparse array: sentence -> seconds, for everything already prepared. */
 export async function durations(book, voice) {
   const tx = (await db).transaction('dur');

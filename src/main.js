@@ -1,7 +1,7 @@
 import '@fontsource-variable/literata/wght.css';
 import '@fontsource-variable/hanken-grotesk/wght.css';
 import './style.css';
-import dbp, { durations, removeAudio, removeBook, audioRun } from './db.js';
+import dbp, { durations, removeAudio, removeBook, audioRun, usage } from './db.js';
 import { t, uiLang, setUiLang } from './i18n.js';
 import { Player } from './player.js';
 import { Preparer } from './prepare.js';
@@ -12,6 +12,9 @@ const app = document.getElementById('app');
 const player = new Player();
 const prep = new Preparer();
 const pdfLib = () => import('./pdf.js');
+let reloadLater = false; // wanted a reload, but the reader was busy
+let touched = false;
+addEventListener('pointerdown', () => { touched = true; }, { capture: true });
 let S = null; // the open book: { book, segs, durs, pdf, view, page, ... }
 
 // ---------- small helpers
@@ -36,11 +39,13 @@ const ICONS = {
   list: '<path d="M4 6.5h16M4 12h11M4 17.5h14"/>', tune: '<path d="M4 7.5h9M18 7.5h2M4 16.5h2M11 16.5h9"/><circle cx="15.5" cy="7.5" r="2.4"/><circle cx="8.5" cy="16.5" r="2.4"/>',
   moon: '<path d="M19.5 14.2A8 8 0 0 1 9.8 4.5a8 8 0 1 0 9.7 9.7Z"/>', down: '<path d="M12 4.5v10.5M7.5 11l4.5 4.5 4.5-4.5M5 19.5h14"/>', check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
 };
+ICONS.more = [5, 12, 19].map((x) => `<circle cx="${x}" cy="12" r="1.8" fill="currentColor" stroke="none"/>`).join('');
 const icon = (n, label) => { const s = h('span', { class: 'icon', 'aria-hidden': 'true' }); s.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICONS[n]}</svg>${label ? `<b>${label}</b>` : ''}`; return s; };
 const iconBtn = (n, label, onclick, cls = '', num) => h('button', { class: 'ib ' + cls, 'aria-label': label, title: label, onclick }, icon(n, num));
 const clock = (s) => { s = Math.max(0, Math.round(s)); const m = Math.floor(s / 60); return (m >= 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}` : m) + ':' + String(s % 60).padStart(2, '0'); };
 const span = (s) => { const m = Math.max(1, Math.round(s / 60)); return m >= 60 ? t('h', { h: Math.floor(m / 60), m: m % 60 }) : t('minutes', { n: m }); };
 const chTitle = (c) => c.title || (c.pages ? t('pagesFT', { a: c.pages[0], b: c.pages[1] }) : t('start'));
+const size = (b) => { const [n, u] = b >= 1e9 ? [(b / 1e9).toFixed(1), 'GB'] : b >= 1e6 ? [Math.round(b / 1e6), 'MB'] : [b ? Math.max(1, Math.round(b / 1e3)) : 0, uiLang() === 'cs' ? 'kB' : 'KB']; return `${String(n).replace('.', uiLang() === 'cs' ? ',' : '.')} ${u}`; };
 const fileName = (s) => s.replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 80) || 'book';
 
 let toastTimer;
@@ -67,6 +72,7 @@ const ask = (text, yes, danger) => new Promise((done) => {
 const covers = new Map();
 async function showLibrary() {
   await closeBook();
+  if (reloadLater) return location.reload();
   const books = (await (await dbp).getAll('books')).sort((a, b) => (b.opened ?? b.added) - (a.opened ?? a.added));
   const input = h('input', { type: 'file', hidden: true, onchange: () => { const f = input.files[0]; input.value = ''; if (f) addBook(f); } });
   const add = () => input.click();
@@ -76,7 +82,7 @@ async function showLibrary() {
   app.className = 'lib';
   fill(app,
     h('header', { class: 'lib-top' }, h('h1', {}, 'Nahlas'),
-      h('button', { class: 'btn quiet', onclick: () => { setUiLang(uiLang() === 'cs' ? 'en' : 'cs'); showLibrary(); } }, uiLang() === 'cs' ? 'English' : 'Česky'),
+      iconBtn('tune', t('settings'), openSettings),
       books.length > 0 && h('button', { class: 'btn', onclick: add }, icon('plus'), t('addBook')), input),
     ios && !standalone && h('section', { class: 'install' }, h('h2', {}, t('installTitle')), h('p', {}, t('installText'))),
     books.length
@@ -85,12 +91,47 @@ async function showLibrary() {
         return h('li', {}, h('button', { class: 'book', onclick: () => openBook(b.id) },
           h('span', { class: 'cover' }, b.cover && h('img', { src: covers.get(b.id), alt: '' })),
           h('span', { class: 'bt' }, b.title),
-          h('span', { class: 'bar', 'aria-hidden': 'true' }, h('i', { style: `width:${Math.round(((b.pos?.i ?? 0) / Math.max(1, b.count - 1)) * 100)}%` }))));
+          h('span', { class: 'bar', 'aria-hidden': 'true' }, h('i', { style: `width:${Math.round(((b.pos?.i ?? 0) / Math.max(1, b.count - 1)) * 100)}%` }))),
+        iconBtn('more', t('more', { t: b.title }), () => bookMenu(b), 'more'));
       }))
       : h('section', { class: 'empty' }, h('div', { class: 'wave', 'aria-hidden': 'true' }, ...[26, 46, 34, 60, 40, 22].map((w) => h('i', { style: `width:${w}%` }))),
         h('h2', {}, t('emptyTitle')), h('p', {}, t('emptyText')), h('button', { class: 'btn big', onclick: add }, icon('plus'), t('addBook'))));
   app.ondragover = (e) => e.preventDefault();
   app.ondrop = (e) => { e.preventDefault(); if (!S && e.dataTransfer.files[0]) addBook(e.dataTransfer.files[0]); };
+}
+
+/** What can be done with a book without opening it. */
+async function bookMenu(b) {
+  const use = (await usage()).books[b.id] ?? { pdf: 0, audio: 0 };
+  const act = (question, yes, work) => async () => { d.close(); if (await ask(question, yes, true)) { await work(); showLibrary(); } };
+  const d = dialog(h('h2', {}, b.title), h('p', { class: 'hint' }, t('bookSize', { p: size(use.pdf), a: size(use.audio) })),
+    h('div', { class: 'stack' },
+      h('button', { class: 'btn', onclick: () => { d.close(); openBook(b.id); } }, t('open')),
+      use.audio > 0 && h('button', { class: 'btn quiet', onclick: act(t('removeAudioAsk'), t('removeAudio'), () => removeAudio(b.id)) }, t('removeAudioShort')),
+      h('button', { class: 'btn quiet danger', onclick: act(t('removeBookAsk', { t: b.title }), t('removeBook'), () => forget(b.id)) }, t('removeBook')),
+      h('button', { class: 'btn quiet', onclick: () => d.close() }, t('cancel'))));
+}
+async function forget(id) {
+  await removeBook(id);
+  if (covers.has(id)) { URL.revokeObjectURL(covers.get(id)); covers.delete(id); }
+}
+async function openSettings() {
+  const books = await (await dbp).getAll('books'), use = await usage();
+  const of = (b) => (use.books[b.id]?.pdf ?? 0) + (use.books[b.id]?.audio ?? 0);
+  books.sort((a, b) => of(b) - of(a));
+  const lang = h('select', { id: 'applang', onchange: () => { setUiLang(lang.value); d.close(); showLibrary(); } }, [['cs', 'Čeština'], ['en', 'English']].map(([v, n]) => h('option', { value: v, selected: v === uiLang() }, n)));
+  const voice = use.voice > 1e6
+    ? h('button', { class: 'btn quiet danger small', 'aria-label': t('deleteVoice'), onclick: async () => { d.close(); if (await ask(t('deleteVoiceAsk', { n: size(use.voice) }), t('deleteVoice'), true)) await prep.deleteVoice(); openSettings(); } }, t('del'))
+    : h('button', { class: 'btn quiet small', onclick: async () => { d.close(); await needVoice(); if (!S) openSettings(); } }, t('download'));
+  const d = dialog(h('div', { class: 'row head' }, h('h2', {}, t('settings')), iconBtn('x', t('close'), () => d.close())),
+    h('h3', {}, t('storage')),
+    h('ul', { class: 'sizes' },
+      h('li', {}, h('span', {}, t('voiceData'), h('small', {}, use.voice ? size(use.voice) : t('notHere'))), voice),
+      books.map((b) => h('li', {}, h('span', {}, b.title, h('small', {}, t('bookSize', { p: size(use.books[b.id]?.pdf ?? 0), a: size(use.books[b.id]?.audio ?? 0) }))), iconBtn('more', t('more', { t: b.title }), () => { d.close(); bookMenu(b); }))),
+      h('li', { class: 'sum' }, h('span', {}, t('total')), h('b', {}, size(use.voice + books.reduce((n, b) => n + of(b), 0))))),
+    h('p', { class: 'hint' }, t('storageNote')),
+    h('label', { for: 'applang' }, h('h3', {}, t('appLang'))), lang,
+    h('p', { class: 'hint' }, t('credits')));
 }
 
 async function addBook(file) {
@@ -101,7 +142,9 @@ async function addBook(file) {
   try {
     navigator.storage?.persist?.();
     if (await isPack(file)) { const b = await unpack(file, (p) => { bar.value = p; }); d.close(); return openBook(b.id); }
-    const blob = new Blob([await file.arrayBuffer()], { type: 'application/pdf' });
+    // A file still arriving from iCloud can refuse the first read.
+    const bytes = await file.arrayBuffer().catch(async () => { await new Promise((r) => setTimeout(r, 1200)); return file.arrayBuffer(); });
+    const blob = new Blob([bytes], { type: 'application/pdf' });
     const lib = await pdfLib();
     pdf = await lib.openPdf(blob);
     const made = await readPdf(pdf, (p) => { bar.value = p; label.textContent = t('readingPdf', { n: Math.round(p * 100) }); });
@@ -532,7 +575,7 @@ function openOptions() {
       const { bytes } = await prep.call('say', { text, lang: book.lang, voice: book.voice, gap: 0.2 });
       a.src = URL.createObjectURL(new Blob([bytes], { type: 'audio/mpeg' }));
       await a.play();
-    } catch (e) { console.error(e); toast(t('engineFail')); }
+    } catch (e) { console.error(e); toast(t(/too-big/.test(e.message) ? 'tooBig' : 'engineFail')); }
     sample.disabled = false;
   } }, icon('play'), t('sample'));
   const ch = player.chapterAt(player.i);
@@ -553,7 +596,7 @@ function openOptions() {
     h('hr'),
     h('div', { class: 'row' },
       h('button', { class: 'btn quiet danger', onclick: async () => { if (!(await ask(t('removeAudioAsk'), t('removeAudio'), true))) return; player.pause(); prep.stop(); await removeAudio(book.id); S.durs = player.durs = []; player.track = null; player.off = 0; refresh(); } }, t('removeAudio')),
-      h('button', { class: 'btn quiet danger', onclick: async () => { if (!(await ask(t('removeBookAsk', { t: book.title }), t('removeBook'), true))) return; const id = book.id; await closeBook(); await removeBook(id); showLibrary(); } }, t('removeBook'))),
+      h('button', { class: 'btn quiet danger', onclick: async () => { if (!(await ask(t('removeBookAsk', { t: book.title }), t('removeBook'), true))) return; const id = book.id; await closeBook(); await forget(id); showLibrary(); } }, t('removeBook'))),
     h('p', { class: 'hint' }, t('credits'))));
 }
 function setTextSize(d) {
@@ -587,10 +630,12 @@ player.addEventListener('failed', (e) => toast(t(e.detail.message === 'device-vo
 prep.addEventListener('ready', (e) => { player.ready(e.detail); refresh(); panelSoon(); });
 prep.addEventListener('change', () => { refresh(); panelSoon(); });
 prep.addEventListener('failed', async (e) => {
+  // Looking ahead without the voice is no reason to interrupt audio that is ready.
+  if (e.detail.message === 'voice-missing' && player.playing && !player.waiting) return;
   console.error(e.detail);
   player.pause();
-  if (e.detail.message === 'voice-missing') return needVoice();
-  toast(t(/quota/i.test(e.detail.name + e.detail.message) ? 'full' : 'engineFail'));
+  if (e.detail.message === 'voice-missing') { if (S && await needVoice() && S) press(); return; }
+  toast(t(/quota/i.test(e.detail.name + e.detail.message) ? 'full' : /too-big/.test(e.detail.message) ? 'tooBig' : 'engineFail'));
 });
 let soon;
 function panelSoon() { soon ??= setTimeout(() => { soon = null; if (S && document.querySelector('.panel[data-kind="chapters"]')) { const f = document.activeElement?.getAttribute('aria-label'); drawChapters(false); if (f) [...document.querySelectorAll('.panel button')].find((b) => b.getAttribute('aria-label') === f)?.focus({ preventScroll: true }); } }, 700); }
@@ -625,8 +670,11 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
   const first = !navigator.serviceWorker.controller;
   let updating = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    // The first visit needs one reload so the voice can use several cores.
-    if (updating || (first && !S && !crossOriginIsolated && !document.querySelector('dialog[open]'))) location.reload();
+    if (updating) return location.reload();
+    // The first visit needs one reload so the voice can use several cores. Never do it under
+    // someone's fingers: with the file picker open, it would throw away the PDF they choose.
+    if (!first || crossOriginIsolated) return;
+    if (touched) reloadLater = true; else location.reload();
   });
   navigator.serviceWorker.register('sw.js').then((reg) => {
     const offer = (w) => toast(t('update'), [t('reload'), async () => { await savePos(); updating = true; w.postMessage('update'); }]);

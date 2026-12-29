@@ -4,6 +4,7 @@ import { Mp3Encoder } from '@breezystack/lamejs';
 import db from './db.js';
 import { Engine } from './engine.js';
 import { czechSpoken } from './czech.js';
+import { halfWeights } from './weights.js';
 
 const BASE = 'https://huggingface.co/Supertone/supertonic-3/resolve/3cadd1ee6394adea1bd021217a0e650ede09a323/';
 const VOICES = ['F1', 'F2', 'F3', 'F4', 'F5', 'M1', 'M2', 'M3', 'M4', 'M5'];
@@ -70,34 +71,63 @@ let engine, loading;
 const styles = {};
 const STEPS = 5; // transcription tests show no accuracy gain from the model's default of 8
 
-async function build(gpu) {
-  const s = {};
-  // The two heavy parts gain most from the GPU; the small ones are quicker on the CPU.
-  for (const [k, f, heavy] of [['estimator', 'vector_estimator', 1], ['vocoder', 'vocoder', 1], ['encoder', 'text_encoder'], ['duration', 'duration_predictor']]) {
-    s[k] = await ort.InferenceSession.create(await read(`onnx/${f}.onnx`), { executionProviders: [gpu && heavy ? 'webgpu' : 'wasm'], graphOptimizationLevel: 'all' });
-  }
-  const e = new Engine(ort, await json('onnx/tts.json'), await json('onnx/unicode_indexer.json'), s);
-  const wav = await e.speak('Test.', 'en', e.style(await json('voice_styles/F1.json')), { steps: 2 });
-  if (!wav.length || !wav.every(Number.isFinite) || !wav.some((v) => Math.abs(v) > 0.01)) {
-    for (const x of Object.values(s)) await x.release();
-    throw new Error('voice-silent');
-  }
-  return e;
+// Ways to run the voice, lightest first. Weights go straight to the GPU: routing them through the
+// runtime's own memory needs over 1 GB at the peak, which makes iPhones close the app.
+async function options() {
+  const gpu = await navigator.gpu?.requestAdapter().catch(() => null);
+  return [...(gpu?.features.has('shader-f16') ? ['f16'] : []), ...(gpu ? ['f32'] : []), 'cpu'];
 }
+
+async function heavy(root, name, mode) {
+  const d = await db, file = `onnx/${name}.onnx`, kind = mode === 'f16' ? 'f16' : 'f32';
+  const get = async (f) => { const r = await fetch(new URL(`voice/${name}.${f}`, root)); if (!r.ok) throw new Error(`${f}: HTTP ${r.status}`); return r; };
+  const graph = new Uint8Array(await (await get(kind + '.onnx')).arrayBuffer());
+  if (!(await d.get('voice', 'done:' + file))) throw new Error('voice-missing');
+  const data = kind === 'f16'
+    ? await halfWeights(await (await get('map.json')).json(), async (k) => (await d.get('voice', [file, k])) ?? new Uint8Array(0), PART)
+    : await read(file);
+  return ort.InferenceSession.create(graph, { executionProviders: [mode === 'cpu' ? 'wasm' : 'webgpu'], graphOptimizationLevel: 'all', externalData: [{ path: 'w', data }] });
+}
+
+async function build(root, mode) {
+  const s = {};
+  try {
+    s.estimator = await heavy(root, 'vector_estimator', mode);
+    s.vocoder = await heavy(root, 'vocoder', mode);
+    // Too small to gain from the GPU.
+    s.encoder = await ort.InferenceSession.create(await read('onnx/text_encoder.onnx'), { executionProviders: ['wasm'] });
+    s.duration = await ort.InferenceSession.create(await read('onnx/duration_predictor.onnx'), { executionProviders: ['wasm'] });
+    const e = new Engine(ort, await json('onnx/tts.json'), await json('onnx/unicode_indexer.json'), s);
+    const wav = await e.speak('Test.', 'en', e.style(await json('voice_styles/F1.json')), { steps: 2 });
+    if (!wav.length || !wav.every(Number.isFinite) || !wav.some((v) => Math.abs(v) > 0.01)) throw new Error('voice-silent');
+    return e;
+  } catch (e) {
+    for (const x of Object.values(s)) await x.release().catch(() => {});
+    throw e;
+  }
+}
+
 function load(root) {
   return (loading ??= (async () => {
     ort.env.wasm.wasmPaths = { mjs: new URL('ort/ort-wasm-simd-threaded.asyncify.mjs', root).href, wasm: new URL('ort/ort-wasm-simd-threaded.asyncify.wasm', root).href };
-    ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, Math.max(1, (navigator.hardwareConcurrency || 4) - 1)) : 1;
-    const d = await db;
-    // If the page died twice while starting on the GPU, stop trying it on this device.
-    const tries = (await d.get('kv', 'gpuTries')) ?? 0;
-    if (tries < 2 && await navigator.gpu?.requestAdapter().catch(() => null)) {
-      await d.put('kv', tries + 1, 'gpuTries');
-      try { engine = await build(true); } catch (e) { if (/voice-missing/.test(e.message)) throw e; console.warn('GPU voice failed, using CPU', e); }
-      await d.put('kv', engine ? 0 : 2, 'gpuTries');
+    const d = await db, modes = await options();
+    const cores = self.crossOriginIsolated ? Math.max(1, (navigator.hardwareConcurrency || 4) - 1) : 1;
+    ort.env.wasm.numThreads = Math.min(modes.length > 1 ? 2 : 4, cores);
+    // A note left behind means the system closed the app while the voice was starting.
+    // Say so instead of crashing again; the next tap gets a fresh try.
+    const crashed = (await d.get('kv', 'starting')) ?? 0;
+    if (crashed >= 2) { await d.delete('kv', 'starting'); throw new Error('voice-too-big'); }
+    await d.put('kv', crashed + 1, 'starting');
+    let error;
+    for (const mode of modes) {
+      try { engine = await build(root, mode); break; } catch (e) {
+        error = e;
+        if (/voice-missing/.test(e.message)) break;
+        console.warn(`Voice did not start (${mode})`, e);
+      }
     }
-    engine ??= await build(false);
-    return ort.env.wasm.numThreads;
+    await d.delete('kv', 'starting');
+    if (!engine) throw error;
   })().catch((e) => { loading = null; throw e; }));
 }
 
